@@ -53,16 +53,16 @@ async function render(bytes,box,w){box.innerHTML='<span class="msg">Vorschau wir
   try{const pdf=await pdfjsLib.getDocument({data:bytes.slice()}).promise,pg=await pdf.getPage(1),vp=pg.getViewport({scale:(w||700)*2/pg.view[2]}),c=document.createElement('canvas');
     c.width=vp.width;c.height=vp.height;await pg.render({canvasContext:c.getContext('2d'),viewport:vp}).promise;box.innerHTML='';box.append(c);return true}
   catch(e){box.innerHTML='<span class="bad">Vorschau nicht möglich: '+esc(e.message||e)+'</span>';return false}}
-const MSG=(d,url)=>'Hallo '+d.name+',\n\nanbei erhältst du ein Dokument im Rahmen der Übungsleiterpauschale. Sobald die Dokumente unterzeichnet sind, bekommst du in den kommenden Tagen deine Spendenbescheinigung zugestellt.\n\nZum Unterzeichnen benötigst du den folgenden Code, den du bitte nach dem Öffnen des Links eingibst:\n\nCode: '+d.code+'\nLink: '+url+'\n\nDer Link ist 24 Stunden gültig.';
+const MSG=(d,url,n)=>'Hallo '+d.name+',\n\nanbei erhältst du '+(n>1?'zwei Dokumente':'ein Dokument')+' im Rahmen der Übungsleiterpauschale. Sobald die Dokumente unterzeichnet sind, bekommst du in den kommenden Tagen deine Spendenbescheinigung zugestellt.\n\nZum Unterzeichnen benötigst du den folgenden Code, den du bitte nach dem Öffnen des Links eingibst:\n\nCode: '+d.code+'\nLink: '+url+'\n\nDer Link ist 24 Stunden gültig.';
 /* ---------- Unterschrift-Ansicht (Übungsleiter und Vorstand) ---------- */
-function padView(title,sub,pdf,onSign,onBack){
-  app.innerHTML='<div class="card"><h2>'+esc(title)+'</h2><p class="msg">'+sub+'</p><button class="p" id="go2" style="width:100%;margin:6px 0">Zum Unterschreiben ↓</button><div class="pv" id="pv"></div><h2 id="hint" style="font-size:19px;margin-top:14px">✍ Bitte im weißen Feld auf der Linie unterschreiben ↓</h2><div style="position:relative"><canvas id="pad" width="800" height="480"></canvas><div id="ph">Hier unterschreiben</div><div style="position:absolute;left:5%;right:5%;top:72%;border-top:3px solid var(--ac);pointer-events:none"></div><div style="position:absolute;left:6%;top:72%;font-size:12px;color:#8a6d2f;pointer-events:none">✕ Auf der Linie unterschreiben</div></div><div class="row"><button id="cl">Neu schreiben</button><button class="p" id="sg" disabled>Unterschreiben und senden</button>'+(onBack?'<button id="bk">Abbrechen</button>':'')+'</div><p class="bad" id="er"></p></div>';
+function padView(title,sub,pdf,onSign,onBack,reuse){
+  app.innerHTML='<div class="card"><h2>'+esc(title)+'</h2><p class="msg">'+sub+'</p><button class="p" id="go2" style="width:100%;margin:6px 0">Zum Unterschreiben ↓</button><div class="pv" id="pv"></div><h2 id="hint" style="font-size:19px;margin-top:14px">✍ Bitte im weißen Feld auf der Linie unterschreiben ↓</h2><div style="position:relative"><canvas id="pad" width="800" height="480"></canvas><div id="ph">Hier unterschreiben</div><div style="position:absolute;left:5%;right:5%;top:72%;border-top:3px solid var(--ac);pointer-events:none"></div><div style="position:absolute;left:6%;top:72%;font-size:12px;color:#8a6d2f;pointer-events:none">✕ Auf der Linie unterschreiben</div></div><div class="row"><button id="cl">Neu schreiben</button><button class="p" id="sg" disabled>Unterschreiben und senden</button>'+(reuse?'<button id="ru">Gleiche Unterschrift übernehmen</button>':'')+(onBack?'<button id="bk">Abbrechen</button>':'')+'</div><p class="bad" id="er"></p></div>';
   render(unb(pdf),$('#pv'),Math.min(innerWidth-32,700));$('#go2').onclick=()=>$('#hint').scrollIntoView({behavior:'smooth',block:'center'});
   const c=$('#pad'),x=c.getContext('2d');x.lineWidth=5;x.lineCap='round';x.strokeStyle='#111';let dr=false,any=false;
   const pt=e=>{const r=c.getBoundingClientRect();return[(e.clientX-r.left)*c.width/r.width,(e.clientY-r.top)*c.height/r.height]};
   c.onpointerdown=e=>{dr=true;c.setPointerCapture(e.pointerId);const[a,b]=pt(e);x.beginPath();x.moveTo(a,b)};
   c.onpointermove=e=>{if(!dr)return;const[a,b]=pt(e);x.lineTo(a,b);x.stroke();if(!any){any=true;$('#sg').disabled=false;$('#ph').style.display='none'}};c.onpointerup=()=>dr=false;
-  $('#cl').onclick=()=>{x.clearRect(0,0,c.width,c.height);any=false;$('#sg').disabled=true;$('#ph').style.display=''};onBack&&($('#bk').onclick=onBack);
+  $('#cl').onclick=()=>{x.clearRect(0,0,c.width,c.height);any=false;$('#sg').disabled=true;$('#ph').style.display=''};onBack&&($('#bk').onclick=onBack);reuse&&($('#ru').onclick=async()=>{try{await busy('Wird gespeichert …',()=>onSign(reuse))}catch(e){$('#er').textContent='Speichern nicht möglich: '+(e.message||e.code||e)}});
   $('#sg').onclick=async()=>{if(!any){$('#er').textContent='Bitte zuerst unterschreiben.';return}
     try{await busy('Wird gespeichert …',()=>onSign(c.toDataURL('image/png').replace('data:image/png;','data:image/png;gl72;')))}catch(e){$('#er').textContent='Speichern nicht möglich: '+(e.message||e.code||e)}}}
 async function signer(id){
@@ -77,19 +77,32 @@ async function signer(id){
       const{data:s,error:e}=await sb.rpc('sign_doc',{p_id:id,p_code:code,p_sig:sig});if(e)throw e;if(s.err)throw new Error(M[s.err]||s.err);
       app.innerHTML='<div class="card"><h2>Danke, erledigt ✓</h2><p class="msg">Deine Unterschrift ist gespeichert. Du kannst die Seite schließen.</p></div>'})}}
 /* ---------- Vorstand ---------- */
+async function signerG(g){
+  app.innerHTML='<div class="card"><h2>Code eingeben</h2><p class="msg">Den 4-stelligen Code hast du zusammen mit dem Link bekommen.</p><input id="cd" inputmode="numeric" maxlength="4" placeholder="Code"><button class="primary p" id="ok">Weiter</button><p class="bad" id="er"></p></div>';
+  const M={notfound:'Der Link ist ungültig.',locked:'Zu viele Versuche. Bitte in 5 Minuten erneut versuchen.',expired:'Dieser Link ist abgelaufen. Bitte melde dich beim Vorstand, du bekommst einen neuen.',code:'Der Code stimmt nicht.',sig:'Die Unterschrift ist ungültig.'};
+  $('#ok').onclick=async()=>{const code=$('#cd').value.trim(),er=$('#er');er.textContent='';
+    const{data:r,error}=await busy('Wird geprüft …',()=>sb.rpc('get_group',{p_grp:g,p_code:code}));
+    if(error||!r){er.textContent='Verbindung nicht möglich. Bitte später erneut versuchen.';return}if(r.err){er.textContent=M[r.err]||'Fehler.';return}
+    const docs=r.docs;let last=null;
+    const step=()=>{const i=docs.findIndex(d=>!d.signed);
+      if(i<0){app.innerHTML='<div class="card"><h2>Danke, alles erledigt ✓</h2><p class="msg">Deine Unterschriften sind gespeichert. Du kannst die Seite schließen.</p></div>';return}
+      const d=docs[i],n=docs.filter(x=>x.signed).length+1;
+      padView(d.name,(docs.length>1?'Dokument '+n+' von '+docs.length+' · ':'')+(TY[d.type]||'')+'. Bitte lies das Dokument. Unterschreibe danach im weißen Feld unter dem Dokument.',d.pdf,async sig=>{
+        const{data:s2,error:e2}=await sb.rpc('sign_doc',{p_id:d.id,p_code:code,p_sig:sig});if(e2)throw e2;if(s2.err)throw new Error(M[s2.err]||s2.err);d.signed=true;last=sig;step()},null,last)};
+    if(!docs.length||docs.every(d=>d.signed)){app.innerHTML='<div class="card"><h2>Schon unterschrieben</h2><p class="msg">Vielen Dank!</p></div>';return}step()}}
 function login(){app.innerHTML='<div class="card"><h2>Anmelden</h2><input id="em" type="email" placeholder="E-Mail"><input id="pw" type="password" placeholder="Passwort"><button class="p" id="li">Öffnen</button><p class="bad" id="er"></p></div>';
   const go=async()=>{const{error}=await busy('Wird angemeldet …',()=>sb.auth.signInWithPassword({email:$('#em').value.trim(),password:$('#pw').value}));if(error)$('#er').textContent='E-Mail oder Passwort stimmt nicht.';else admin()};
   $('#li').onclick=go;$('#pw').onkeydown=e=>{if(e.key==='Enter')go()}}
-async function fetchA(){const{data,error}=await sb.from('docs').select('id,name,type,code,runde,exp,at_u,at_v').order('name');if(error)throw error;A=data||[]}
+async function fetchA(){const{data,error}=await sb.from('docs').select('id,name,type,code,runde,grp,exp,at_u,at_v').order('name');if(error)throw error;A=data||[]}
 function tab(t){document.querySelectorAll('.tp').forEach(x=>x.classList.toggle('on',x.dataset.t===t));document.querySelectorAll('#nv button').forEach(x=>x.classList.toggle('cur',x.dataset.t===t));scrollTo(0,0)}
 async function admin(){const{data:{session}}=await sb.auth.getSession();if(!session)return login();$('#who').textContent='Vorstand';
-  app.innerHTML=`<div class="card tp" data-t="neu"><h2>Neue Abrechnung anlegen</h2><input id="rd" placeholder="Bezeichnung der Abrechnung, z. B. Fußball 2026" maxlength="60"><select id="ty"><option value="auszahlung">Auszahlung</option><option value="verzicht">Verzichtserklärung</option></select><input id="fi" type="file" accept="application/pdf"><textarea id="nm" placeholder="Namen werden aus dem PDF gelesen, eine Zeile pro Seite"></textarea><button class="p" id="go">Aufteilen und anlegen</button><p class="msg" id="gs"></p></div>
+  app.innerHTML=`<div class="card tp" data-t="neu"><h2>Neue Abrechnung anlegen</h2><input id="rd" placeholder="Bezeichnung der Abrechnung, z. B. Fußball 2026" maxlength="60"><input id="fi" type="file" accept="application/pdf" multiple><p class="msg">Du kannst beide PDFs (Auszahlung und Verzichtserklärung) gleichzeitig wählen.</p><div id="fl"></div><div id="pl"></div><button class="p" id="go">Anlegen</button><p class="msg" id="gs"></p></div>
   <div class="card tp" data-t="fel"><h2>Unterschriftsfelder</h2><p class="msg">Feld wählen, dann auf die Stelle tippen, an der die Unterschriftslinie beginnt (dort sitzt die Unterkante der Unterschrift). Gespeichert wird pro Dokumenttyp.</p><select id="fld"></select><div class="pv" id="pv"><span class="msg">Tippe bei einem Dokument im Menü auf „Felder“.</span></div><button class="p" id="sv" hidden>Felder speichern</button></div>
   <div class="tp" data-t="home"><select id="rf"></select><div class="row" style="flex-wrap:nowrap;padding:0;border:0"><input id="q" type="text" name="filter-begriff" placeholder="Suchbegriff (Name, Abrechnung, Dokument)" autocomplete="off" autocapitalize="off" spellcheck="false" data-lpignore="true" data-1p-ignore readonly onfocus="this.removeAttribute('readonly')"><button id="sb" aria-label="Suchen" title="Suchen" style="font-size:20px;padding:9px 14px">🔍</button></div><div id="sl"></div><div class="row" id="rbar" hidden><button id="kl">Kontrollliste</button><button id="ab">Abrechnung abschließen</button><button id="rl">Runde löschen</button></div><div id="ls"></div></div>
   <div class="card tp" data-t="set"><h2>Passwort ändern</h2><input id="pn" type="password" placeholder="Neues Passwort"><input id="pn2" type="password" placeholder="Wiederholen"><button class="p" id="pc">Speichern</button><p class="bad" id="pce"></p><h2>Abgelaufene Dokumente</h2><p class="msg">Löscht Dokumente ohne Unterschrift, deren Link abgelaufen ist.</p><button id="ex">Abgelaufene löschen</button><p class="msg" id="exm"></p><h2>App leeren</h2><p class="msg">Löscht alle Dokumente und Feld-Einstellungen endgültig (Rohzustand).</p><button id="wp">App leeren …</button><h2>Abmelden</h2><button id="lo">Abmelden</button></div>
   <nav id="nv"><button data-t="home">Übersicht</button><button data-t="neu">Neue Abrechnung</button><button data-t="fel">Felder</button><button data-t="set">Einstellungen</button></nav>`;
   $('#nv').onclick=e=>{const b=e.target.closest('button');if(b)tab(b.dataset.t)};
-  $('#fi').onchange=readFile;$('#ty').onchange=readFile;$('#go').onclick=()=>busy('Wird angelegt …',create);$('#lo').onclick=async()=>{await sb.auth.signOut();location.reload()};
+  $('#fi').onchange=readFiles;$('#go').onclick=()=>busy('Wird angelegt …',create);$('#lo').onclick=async()=>{await sb.auth.signOut();location.reload()};
   $('#pc').onclick=async()=>{const e=$('#pce'),n=$('#pn').value;e.className='bad';if(n.length<8){e.textContent='Mindestens 8 Zeichen.';return}if(n!==$('#pn2').value){e.textContent='Die Eingaben stimmen nicht überein.';return}
     const{error}=await busy('Wird gespeichert …',()=>sb.auth.updateUser({password:n}));e.className=error?'bad':'msg';e.textContent=error?error.message:'Passwort geändert.'};
   $('#ex').onclick=async()=>{const{error}=await busy('Wird gelöscht …',()=>sb.from('docs').delete().is('at_u',null).lt('exp',new Date().toISOString()));$('#exm').textContent=error?error.message:'Erledigt.';refresh()};
@@ -100,32 +113,40 @@ const st=d=>done(d)?'f':d.at_u?'b':!d.exp?'n':new Date(d.exp)<new Date()?'r':'y'
 const ST={n:['Neu','○','#c9a46a'],y:['Verschickt','✉','#ffd84d'],r:['Abgelaufen','⚠','#ff8f80'],b:['Du bist dran','✎','#6ab0ff'],f:['Fertig','✓','#7fd6a0']};
 function chType(d){const nt=d.type==='verzicht'?'auszahlung':'verzicht';
   modal('<h2>Typ ändern?</h2><p>„'+esc(d.name)+'“ ist als <b>'+TY[d.type]+'</b> angelegt. Auf <b>'+TY[nt]+'</b> ändern?</p><div class="row"><button id="mn">Abbrechen</button><button class="p" id="my">Ändern</button></div>',(o,c)=>{o.querySelector('#mn').onclick=c;o.querySelector('#my').onclick=async()=>{c();try{const{error}=await busy('Wird gespeichert …',()=>sb.from('docs').update({type:nt}).eq('id',d.id));if(error)throw error;await refresh()}catch(e){note('Ändern nicht möglich: '+(e.message||e.code||e))}}})}
-function list(){const box=$('#ls');if(!box)return;$('#sl').innerHTML=SQ?'<div class="chips"><button class="chip on" id="sx">Suche: '+esc(SQ)+' ✕</button></div>':'';const rf=$('#rf'),cur=rf.value||'*',rs=[...new Set(A.map(d=>d.runde||''))].sort();
+let PS=[];
+function persons(V){const m=new Map();V.forEach(d=>{const k=d.grp||d.id;if(!m.has(k))m.set(k,{key:k,grp:d.grp,name:d.name,runde:d.runde,code:d.code,docs:[]});m.get(k).docs.push(d)});
+  return[...m.values()].map(P=>{P.docs.sort((a,b)=>a.type<b.type?-1:1);P.exp=P.docs.map(d=>d.exp).filter(Boolean).sort().pop();const ks=P.docs.map(st);
+    P.st=ks.every(k=>k==='f')?'f':ks.includes('b')?'b':ks.includes('r')?'r':ks.includes('y')?'y':'n';return P})}
+function list(){const box=$('#ls');if(!box)return;$('#sl').innerHTML=SQ?'<div class="chips"><button class="chip on" id="sx">Suche: '+esc(SQ)+' ✕</button></div>':'';
+  const rf=$('#rf'),cur=rf.value||'*',rs=[...new Set(A.map(d=>d.runde||''))].sort();
   rf.innerHTML='<option value="*">Alle Abrechnungen</option>'+rs.map(r=>'<option value="'+esc(r)+'">'+(r?esc(r):'Ohne Abrechnung')+'</option>').join('');rf.value=(rs.includes(cur)||cur==='*')?cur:'*';$('#rbar').hidden=rf.value==='*';
-  const V=rf.value==='*'?A:A.filter(d=>(d.runde||'')===rf.value),c={n:0,y:0,r:0,b:0,f:0};V.forEach(d=>c[st(d)]++);W=V.filter(d=>st(d)==='b');
-  const qq=SQ,L=(fl==='*'?V:V.filter(d=>st(d)===fl)).filter(d=>!qq||((d.name||'')+' '+(d.runde||'')+' '+(TY[d.type]||'')).toLowerCase().includes(qq)).sort((x,y)=>(x.name||'').localeCompare(y.name||'','de')),
-  main=d=>{const k=st(d);return k==='f'?'<button class="p" data-a="dl">PDF laden</button>':k==='b'?'<button class="p" data-a="vs">Unterschreiben</button>':'<button class="p" data-a="sh">'+(k==='n'?'Teilen':k==='r'?'Neu teilen':'Erneut teilen')+'</button>'},
-  left=d=>' · noch '+Math.max(1,Math.ceil((new Date(d.exp)-Date.now())/36e5))+' Std.',
-  row=d=>{const k=st(d),[w,ic,col]=ST[k];return '<div class="row" data-id="'+d.id+'" style="border-left:6px '+(k==='n'?'dashed':'solid')+' '+col+';padding-left:10px"><b>'+esc(d.name)+'<br><small>'+(d.runde?esc(d.runde)+' · ':'')+(TY[d.type]||d.type)+' · Code '+esc(d.code)+'</small></b><span class="st" style="color:'+col+';border-color:'+col+'">'+ic+' '+w+(k==='y'?left(d):'')+'</span>'+main(d)+'<button data-a="mn">⋯</button></div>'};
+  const V=rf.value==='*'?A:A.filter(d=>(d.runde||'')===rf.value),P=persons(V),c={n:0,y:0,r:0,b:0,f:0};P.forEach(p=>c[p.st]++);W=P.filter(p=>p.st==='b');PS=P;
+  const L=(fl==='*'?P:P.filter(p=>p.st===fl)).filter(p=>!SQ||((p.name||'')+' '+(p.runde||'')+' '+p.docs.map(d=>TY[d.type]).join(' ')).toLowerCase().includes(SQ)).sort((x,y)=>(x.name||'').localeCompare(y.name||'','de')),
+  dots=p=>p.docs.map(d=>{const k=st(d),[w,ic,col]=ST[k];return '<span class="st" style="color:'+col+';border-color:'+col+'">'+ic+' '+(d.type==='verzicht'?'Verzicht':'Auszahlung')+'</span>'}).join(' '),
+  main=p=>p.st==='f'?'<button class="p" data-a="dl">PDF laden</button>':p.st==='b'?'<button class="p" data-a="vs">Unterschreiben</button>':'<button class="p" data-a="sh">'+(p.st==='n'?'Teilen':p.st==='r'?'Neu teilen':'Erneut teilen')+'</button>',
+  left=p=>' · noch '+Math.max(1,Math.ceil((new Date(p.exp)-Date.now())/36e5))+' Std.',
+  row=p=>{const[w,ic,col]=ST[p.st];return '<div class="row" data-id="'+p.key+'" style="border-left:6px '+(p.st==='n'?'dashed':'solid')+' '+col+';padding-left:10px"><b>'+esc(p.name)+'<br><small>'+(p.runde?esc(p.runde)+' · ':'')+'Code '+esc(p.code)+(p.st==='y'?left(p):'')+'</small><br>'+dots(p)+'</b><span class="st" style="color:'+col+';border-color:'+col+'">'+ic+' '+w+'</span>'+main(p)+'<button data-a="mn">⋯</button></div>'};
   box.className='';box.innerHTML=(A.length?'':'<div class="card msg">Noch nichts angelegt. Lege unter „Neue Abrechnung“ die ersten Dokumente an.</div>')+(W.length?'<button class="p" id="nx" style="width:100%;margin-bottom:10px">Nächstes unterschreiben ('+W.length+')</button>':'')
    +'<div class="chips">'+Object.keys(ST).map(k=>'<button class="chip'+(fl===k?' on':'')+'" data-f="'+k+'" style="border-color:'+ST[k][2]+'">'+ST[k][1]+' '+c[k]+' '+ST[k][0]+'</button>').join('')+'</div><div class="sec">'+(L.map(row).join('')||'<p class="msg">Nichts in dieser Ansicht.</p>')+'</div>';
   box.onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.dataset.f){fl=fl===b.dataset.f?'*':b.dataset.f;list();return}if(b.id==='nx'){act('vs',W[0]);return}
-    const r=b.closest('.row'),d=r&&A.find(x=>x.id===r.dataset.id);if(!d)return;
-    if(b.dataset.a==='mn'){modal('<h2>'+esc(d.name)+'</h2><div class="col"><button data-a="nw">Nachweis anzeigen</button><button data-a="fl">Felder festlegen</button><button data-a="ty">Typ ändern</button><button data-a="rm">Löschen</button><button id="mc">Schließen</button></div>',(o,cl)=>{o.onclick=ev=>{const x=ev.target.closest('button');if(!x)return;cl();if(x.dataset.a)act(x.dataset.a,d)}});return}act(b.dataset.a,d)}}
+    const r=b.closest('.row'),p=r&&PS.find(x=>x.key===r.dataset.id);if(!p)return;
+    if(b.dataset.a==='mn'){modal('<h2>'+esc(p.name)+'</h2><div class="col"><button data-a="nw">Nachweis anzeigen</button>'+p.docs.map(d=>'<button data-a="fl:'+d.type+'">Felder festlegen: '+TY[d.type]+'</button>').join('')+(p.docs.length===1?'<button data-a="ty">Typ ändern</button>':'')+'<button data-a="rm">Löschen</button><button id="mc">Schließen</button></div>',(o,cl)=>{o.onclick=ev=>{const x=ev.target.closest('button');if(!x)return;cl();if(x.dataset.a)act(x.dataset.a,p)}});return}act(b.dataset.a,p)}}
 const getRow=(id,cols)=>busy('Wird geladen …',async()=>{const{data,error}=await sb.from('docs').select(cols).eq('id',id).single();if(error)throw error;return data});
-async function act(k,d){try{
-  if(k==='sh')return share(d);if(k==='ty')return chType(d);if(k==='nw')return nachweis(d);
-  if(k==='fl'){const r=await getRow(d.id,'pdf');tab('fel');return showPrev(d.type,r.pdf)}
-  if(k==='dl')return download(d);
-  if(k==='vs'){const r=await getRow(d.id,'pdf');return padView(d.name,'Gegenzeichnung durch den Vorstand',r.pdf,async sig=>{
+async function act(k,P){try{
+  if(k==='sh')return share(P);
+  if(k==='ty')return chType(P.docs[0]);
+  if(k==='nw')return nachweis(P);
+  if(k.startsWith('fl')){const d=P.docs.find(x=>x.type===k.split(':')[1])||P.docs[0],r=await getRow(d.id,'pdf');tab('fel');return showPrev(d.type,r.pdf)}
+  if(k==='dl'){for(const d of P.docs)await download(d);return}
+  if(k==='vs'){const d=P.docs.find(x=>st(x)==='b');if(!d)return;const r=await getRow(d.id,'pdf');return padView(P.name,'Gegenzeichnung durch den Vorstand · '+TY[d.type],r.pdf,async sig=>{
     const{error}=await sb.from('docs').update({sig_v:sig,at_v:new Date().toISOString()}).eq('id',d.id);if(error)throw error;await logEv(d.id,'Gegenzeichnung Vorstand');await fetchA();list();
-    const nx=W.find(x=>x.id!==d.id);app.innerHTML='';admin().then(()=>{if(nx)modal('<h2>Gespeichert ✓</h2><div class="col"><button class="p" id="nn">Nächstes unterschreiben</button><button id="mc">Zur Übersicht</button></div>',(o,c)=>{o.querySelector('#mc').onclick=c;o.querySelector('#nn').onclick=()=>{c();act('vs',nx)}})})},()=>admin())}
-  if(k==='rm')modal('<h2>Löschen?</h2><p>„'+esc(d.name)+'“ und die Unterschriften werden endgültig gelöscht.</p><div class="row"><button id="mn">Abbrechen</button><button class="p" id="my">Löschen</button></div>',(o,c)=>{o.querySelector('#mn').onclick=c;o.querySelector('#my').onclick=async()=>{c();await busy('Wird gelöscht …',()=>sb.from('docs').delete().eq('id',d.id));refresh()}})
+    const nx=W.find(x=>x.key!==P.key);app.innerHTML='';admin().then(()=>{if(nx)modal('<h2>Gespeichert ✓</h2><div class="col"><button class="p" id="nn">Nächstes unterschreiben</button><button id="mc">Zur Übersicht</button></div>',(o,c)=>{o.querySelector('#mc').onclick=c;o.querySelector('#nn').onclick=()=>{c();act('vs',nx)}})})},()=>admin())}
+  if(k==='rm')modal('<h2>Löschen?</h2><p>„'+esc(P.name)+'“ mit '+P.docs.length+' Dokument(en) und allen Unterschriften wird endgültig gelöscht.</p><div class="row"><button id="mn">Abbrechen</button><button class="p" id="my">Löschen</button></div>',(o,c)=>{o.querySelector('#mn').onclick=c;o.querySelector('#my').onclick=async()=>{c();try{const{error}=await busy('Wird gelöscht …',()=>sb.from('docs').delete().in('id',P.docs.map(x=>x.id)));if(error)throw error;refresh()}catch(e){note('Löschen nicht möglich: '+(e.message||e.code||e))}}})
  }catch(e){note('Fehler: '+(e.message||e.code||e))}}
-async function share(d){if(location.protocol==='file:'){note('Diese Seite wurde von deinem Rechner geöffnet. Links funktionieren nur über die GitHub-Adresse (https://…github.io/…). Bitte dort öffnen.');return}const url=location.origin+location.pathname+'?d='+d.id,text=MSG(d,url);
-  const{error}=await busy('Link wird erstellt …',()=>sb.from('docs').update({exp:new Date(Date.now()+864e5).toISOString()}).eq('id',d.id));if(error)throw error;logEv(d.id,'Link erzeugt (24 Std. gültig)');refresh();
+async function share(P){if(location.protocol==='file:'){note('Diese Seite wurde von deinem Rechner geöffnet. Links funktionieren nur über die GitHub-Adresse (https://…github.io/…). Bitte dort öffnen.');return}const url=location.origin+location.pathname+(P.grp?'?g='+P.grp:'?d='+P.docs[0].id),text=MSG({name:P.name,code:P.code},url,P.docs.length);
+  const{error}=await busy('Link wird erstellt …',()=>{const q=sb.from('docs').update({exp:new Date(Date.now()+864e5).toISOString()});return P.grp?q.eq('grp',P.grp):q.eq('id',P.docs[0].id)});if(error)throw error;P.docs.forEach(d=>logEv(d.id,'Link erzeugt (24 Std. gültig)'));refresh();
   let b=$('#shb');if(!b){b=document.createElement('div');b.id='shb';b.className='card';app.prepend(b)}
-  b.innerHTML='<h2>Nachricht für '+esc(d.name)+'</h2><textarea id="shx" readonly style="min-height:210px">'+esc(text)+'</textarea><div class="row"><button class="p" id="shc">Kopieren</button><a class="bt" id="swa" target="_blank" rel="noopener">WhatsApp</a><a class="bt" id="sma" target="_blank" rel="noopener">E-Mail</a><button id="shs">Teilen …</button><button id="shz">Schließen</button></div><p class="msg" id="shm"></p>';
+  b.innerHTML='<h2>Nachricht für '+esc(P.name)+'</h2><textarea id="shx" readonly style="min-height:210px">'+esc(text)+'</textarea><div class="row"><button class="p" id="shc">Kopieren</button><a class="bt" id="swa" target="_blank" rel="noopener">WhatsApp</a><a class="bt" id="sma" target="_blank" rel="noopener">E-Mail</a><button id="shs">Teilen …</button><button id="shz">Schließen</button></div><p class="msg" id="shm"></p>';
   $('#swa').href='https://wa.me/?text='+encodeURIComponent(text);$('#sma').href='mailto:?subject='+encodeURIComponent('Dein Dokument zur Unterzeichnung')+'&body='+encodeURIComponent(text);
   $('#shz').onclick=()=>b.remove();$('#shc').onclick=async()=>{try{await navigator.clipboard.writeText(text);$('#shm').textContent='Kopiert. Jetzt einfügen.'}catch(e){$('#shx').select();$('#shm').textContent='Bitte den markierten Text von Hand kopieren.'}};
   $('#shs').onclick=async()=>{try{await navigator.share({text})}catch(e){if(e.name!=='AbortError')$('#shm').textContent='Teilen ist hier nicht verfügbar. Bitte Kopieren nutzen.'}};tab('home');scrollTo(0,0)}
@@ -137,21 +158,34 @@ async function showPrev(ty,p64){cfg=await getCfg(ty);const pv=$('#pv'),fl=$('#fl
   draw();$('#sv').hidden=false;
   pv.onclick=e=>{const r=pv.getBoundingClientRect();cfg[fl.value]={x:Math.min(.7,(e.clientX-r.left)/r.width),y:Math.max(.08,Math.min(.97,(e.clientY-r.top)/r.height))};draw()};
   $('#sv').onclick=async()=>{const{error}=await busy('Wird gespeichert …',()=>sb.from('cfg').upsert({type:ty,data:cfg}));$('#sv').textContent=error?'Fehler':'Gespeichert ✓';setTimeout(()=>$('#sv').textContent='Felder speichern',1800)}}
-async function readFile(){const f=$('#fi').files[0],gs=$('#gs');pdfBuf=null;$('#nm').value='';if(!f)return;
-  await busy('PDF wird gelesen …',async()=>{try{pdfBuf=new Uint8Array(await f.arrayBuffer());const pdf=await pdfjsLib.getDocument({data:pdfBuf.slice()}).promise,out=[],P=[];let ty=$('#ty').value,mu=0,mv=0,nv=0,na=0;
-    for(let i=1;i<=pdf.numPages;i++){let t=(await(await pdf.getPage(i)).getTextContent()).items.map(x=>x.str);const raw=t.join(' ');if(raw.includes('[[UL]]'))mu++;if(raw.includes('[[VS]]'))mv++;t=t.map(s=>s.replace(/\[\[(UL|VS)\]\]/g,'')).filter(s=>s.trim());const j=t.join(' ').replace(/\s+/g,' ');
+let FILES=[],PLAN={};
+async function readFiles(){const fs=[...$('#fi').files],gs=$('#gs');FILES=[];$('#fl').innerHTML='';$('#pl').innerHTML='';gs.textContent='';if(!fs.length)return;
+  await busy('PDF wird gelesen …',async()=>{for(const f of fs){try{const bytes=new Uint8Array(await f.arrayBuffer()),pdf=await pdfjsLib.getDocument({data:bytes.slice()}).promise,P=[];let nv=0,na=0,mu=0,mv=0;
+    for(let i=1;i<=pdf.numPages;i++){let t=(await(await pdf.getPage(i)).getTextContent()).items.map(x=>x.str);const raw=t.join(' ');if(raw.includes('[[UL]]'))mu++;if(raw.includes('[[VS]]'))mv++;
+      t=t.map(x=>x.replace(/\[\[(UL|VS)\]\]/g,'')).filter(x=>x.trim());const j=t.join(' ').replace(/\s+/g,' ');
       if(/Hiermit verzichte ich/.test(j))nv++;if(/Betrag zur Zahlung angewiesen|für die in eigener/.test(j))na++;P.push({t,j})}
-    const det=nv&&!na?'verzicht':na&&!nv?'auszahlung':null;if(det){ty=det;$('#ty').value=det}
-    P.forEach(({t,j})=>{const m=ty==='auszahlung'?j.match(/wird (.+?) für die in eigener/):null;out.push(m?m[1].trim():(t[t.length-1]||'').trim())});
-    $('#nm').value=out.join('\n');const N=pdf.numPages,ok=c=>c===N?'✓':'⚠ '+c+' von '+N;gs.textContent=(det?'Erkannt: '+(det==='verzicht'?'Verzichtserklärung':'Auszahlung')+' ✓. ':'⚠ Dokumenttyp nicht eindeutig erkannt, bitte oben prüfen. ')+N+' Seite(n) gelesen. Marker Übungsleiter '+ok(mu)+(ty==='auszahlung'?', Vorstand '+ok(mv):'')+'. Wo ein Marker fehlt, gilt das gespeicherte Feld. Bitte die Namen prüfen.'}
-    catch(e){pdfBuf=null;gs.innerHTML='<span class="bad">PDF nicht lesbar: '+esc(e.message||e)+'</span>'}})}
-async function create(){const gs=$('#gs'),ty=$('#ty').value,rd=$('#rd').value.trim();if(!rd){gs.innerHTML='<span class="bad">Bitte eine Bezeichnung für die Abrechnung eintragen.</span>';return}if(!pdfBuf){gs.textContent='Bitte zuerst ein PDF wählen.';return}
-  const nm=$('#nm').value.split('\n').map(s=>s.trim()).filter(Boolean);
-  try{const src=await PDFLib.PDFDocument.load(pdfBuf),n=src.getPageCount();if(nm.length!==n){gs.innerHTML='<span class="bad">'+n+' Seiten, aber '+nm.length+' Namen. Bitte angleichen.</span>';return}
-    for(let i=0;i<n;i++){const hh=$('#busy h2');if(hh)hh.textContent='Lege '+(i+1)+' von '+n+' an …';
-      const o=await PDFLib.PDFDocument.create(),[p]=await o.copyPages(src,[i]);o.addPage(p);
-      const bytes=await o.save(),code=String(1000+(crypto.getRandomValues(new Uint32Array(1))[0]%9000)),{data:nd,error}=await sb.from('docs').insert({name:nm[i],runde:rd,type:ty,code,pdf:b64(bytes),pdf_hash:await sha256(bytes)}).select('id').single();if(error)throw error;await logEv(nd.id,'Dokument angelegt')}
-    pdfBuf=null;$('#fi').value='';$('#nm').value='';gs.textContent=n+' Dokumente angelegt.';await refresh();tab('home')}
+    const det=nv&&!na?'verzicht':na&&!nv?'auszahlung':'';FILES.push({name:f.name,bytes,P,n:pdf.numPages,det,type:det||'auszahlung',mu,mv})}
+   catch(e){gs.innerHTML='<span class="bad">'+esc(f.name)+' nicht lesbar: '+esc(e.message||e)+'</span>'}}});
+  drawFiles()}
+const namesOf=F=>F.P.map(({t,j})=>{const m=F.type==='auszahlung'?j.match(/wird (.+?) für die in eigener/):null;return m?m[1].trim():(t[t.length-1]||'').trim()});
+function drawFiles(){const box=$('#fl');
+  box.innerHTML=FILES.map((F,i)=>'<div class="card" style="margin:8px 0"><b>'+esc(F.name)+'</b><br><small class="msg">'+F.n+' Seite(n) · '+(F.det?'Erkannt: '+(F.det==='verzicht'?'Verzichtserklärung':'Auszahlung')+' ✓':'⚠ Typ nicht eindeutig erkannt, bitte prüfen')+' · Marker Übungsleiter '+(F.mu===F.n?'✓':'⚠ '+F.mu+'/'+F.n)+(F.type==='auszahlung'?', Vorstand '+(F.mv===F.n?'✓':'⚠ '+F.mv+'/'+F.n):'')+'</small><select data-i="'+i+'" class="fty"><option value="auszahlung"'+(F.type==='auszahlung'?' selected':'')+'>Auszahlung</option><option value="verzicht"'+(F.type==='verzicht'?' selected':'')+'>Verzichtserklärung</option></select><textarea data-i="'+i+'" class="fnm" style="min-height:110px">'+esc(namesOf(F).join('\n'))+'</textarea></div>').join('');
+  box.querySelectorAll('.fty').forEach(el=>el.onchange=()=>{const i=+el.dataset.i;FILES[i].type=el.value;box.querySelectorAll('.fnm')[i].value=namesOf(FILES[i]).join('\n');plan()});
+  box.querySelectorAll('.fnm').forEach(el=>el.oninput=plan);plan()}
+const nkey=n=>n.toLowerCase().replace(/[.,]/g,' ').split(/\s+/).filter(Boolean).sort().join(' ');
+function plan(){const rows=[...document.querySelectorAll('.fnm')].map((el,i)=>({F:FILES[i],names:el.value.split('\n').map(x=>x.trim()).filter(Boolean)})),m=new Map();let err='';
+  rows.forEach(({F,names})=>{if(names.length!==F.n)err+='<div class="bad">'+esc(F.name)+': '+F.n+' Seiten, aber '+names.length+' Namen.</div>';
+    names.forEach((nm,pi)=>{const k=nkey(nm);if(!m.has(k))m.set(k,{name:nm,d:{}});const e=m.get(k);if(e.d[F.type]!==undefined)err+='<div class="bad">Doppelt in '+TY[F.type]+': '+esc(nm)+'</div>';else e.d[F.type]={fi:FILES.indexOf(F),pi}})});
+  PLAN={m,ok:!err&&m.size>0};const th=k=>k?'<span style="color:var(--ok)">✓</span>':'<span class="bad">–</span>';
+  $('#pl').innerHTML=FILES.length?'<div class="card" style="margin:8px 0"><h2>Prüfliste</h2>'+err+'<p class="msg">'+m.size+' Person(en)</p><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th align="left">Name</th><th>Auszahlung</th><th>Verzicht</th></tr>'+[...m.values()].map(e=>'<tr><td>'+esc(e.name)+((FILES.length<2||(e.d.auszahlung&&e.d.verzicht))?'':' <span class="bad">⚠ nur ein Dokument</span>')+'</td><td align="center">'+th(e.d.auszahlung)+'</td><td align="center">'+th(e.d.verzicht)+'</td></tr>').join('')+'</table></div></div>':''}
+async function create(){const gs=$('#gs'),rd=$('#rd').value.trim();if(!rd){gs.innerHTML='<span class="bad">Bitte eine Bezeichnung für die Abrechnung eintragen.</span>';return}
+  if(!FILES.length){gs.textContent='Bitte zuerst ein oder zwei PDFs wählen.';return}plan();if(!PLAN.ok){gs.innerHTML='<span class="bad">Bitte zuerst die Hinweise in der Prüfliste beheben.</span>';return}
+  try{const srcs=await Promise.all(FILES.map(f=>PDFLib.PDFDocument.load(f.bytes))),tot=PLAN.m.size;let i=0;
+    for(const e of PLAN.m.values()){const hh=$('#busy h2');if(hh)hh.textContent='Lege '+(++i)+' von '+tot+' an …';
+      const grp=crypto.randomUUID(),code=String(1000+(crypto.getRandomValues(new Uint32Array(1))[0]%9000));
+      for(const ty of Object.keys(e.d)){const{fi,pi}=e.d[ty],o=await PDFLib.PDFDocument.create(),[pg]=await o.copyPages(srcs[fi],[pi]);o.addPage(pg);const bytes=await o.save(),
+        {data:nd,error}=await sb.from('docs').insert({name:e.name,runde:rd,type:ty,code,grp,pdf:b64(bytes),pdf_hash:await sha256(bytes)}).select('id').single();if(error)throw error;await logEv(nd.id,'Dokument angelegt')}}
+    FILES=[];$('#fi').value='';$('#fl').innerHTML='';$('#pl').innerHTML='';gs.textContent=tot+' Person(en) angelegt.';await refresh();tab('home')}
   catch(e){gs.innerHTML='<span class="bad">Fehler: '+esc(e.message||e.code||e)+'</span>'}}
 const dt=t=>new Date(t).toLocaleDateString('de-DE')+' um '+new Date(t).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'})+' Uhr';
 async function markers(bytes){const out={};try{const pdf=await pdfjsLib.getDocument({data:bytes.slice()}).promise,pg=await pdf.getPage(1),o=pg.view[0],q=pg.view[1];
@@ -183,8 +217,9 @@ async function buildPdf(id){const r=await getRow(id,'name,type,runde,pdf,pdf_has
   T('Dieses Blatt gehört zum Dokument auf Seite 1. Die Unterschriften sind einfache',9);T('elektronische Unterschriften, die in der App erfasst und mit Zeitpunkt gespeichert wurden.',9);
   logEv(id,'PDF erzeugt');
   return{bytes:await doc.save(),name:(r.runde?r.runde+'_':'')+r.name+'_'+r.type}}
-async function nachweis(d){try{const{data,error}=await busy('Wird geladen …',()=>sb.from('audit').select('at,ev,ua').eq('doc_id',d.id).order('at'));if(error)throw error;
-  modal('<h2>Nachweis · '+esc(d.name)+'</h2><p class="msg">Vorgangs-ID '+esc(d.id)+'</p><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th align="left">Zeitpunkt</th><th align="left">Ereignis</th><th align="left">Gerät</th></tr>'+(data||[]).map(a=>'<tr><td>'+fmt(a.at)+'</td><td>'+esc(a.ev)+'</td><td>'+esc(a.ua?uaShort(a.ua):'')+'</td></tr>').join('')+'</table></div><div class="row"><button class="p" id="mc">Schließen</button></div>',(o,c)=>{o.querySelector('#mc').onclick=c})}catch(e){note('Nachweis nicht möglich: '+(e.message||e.code||e))}}
+async function nachweis(P){try{const ids=P.docs.map(d=>d.id),tp=Object.fromEntries(P.docs.map(d=>[d.id,d.type==='verzicht'?'Verzicht':'Auszahlung']));
+  const{data,error}=await busy('Wird geladen …',()=>sb.from('audit').select('doc_id,at,ev,ua').in('doc_id',ids).order('at'));if(error)throw error;
+  modal('<h2>Nachweis · '+esc(P.name)+'</h2><p class="msg">Vorgangs-ID: '+P.docs.map(d=>esc(d.id)).join(', ')+'</p><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th align="left">Zeitpunkt</th><th align="left">Dokument</th><th align="left">Ereignis</th><th align="left">Gerät</th></tr>'+(data||[]).map(a=>'<tr><td>'+fmt(a.at)+'</td><td>'+(tp[a.doc_id]||'')+'</td><td>'+esc(a.ev)+'</td><td>'+esc(a.ua?uaShort(a.ua):'')+'</td></tr>').join('')+'</table></div><div class="row"><button class="p" id="mc">Schließen</button></div>',(o,c)=>{o.querySelector('#mc').onclick=c})}catch(e){note('Nachweis nicht möglich: '+(e.message||e.code||e))}}
 const fn=x=>x.replace(/[^\wÄÖÜäöüß-]+/g,'_')+'.pdf';
 const save=(blob,name)=>{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove()};
 async function download(d){try{const b=await busy('PDF wird erstellt …',()=>buildPdf(d.id));save(new Blob([b.bytes],{type:'application/pdf'}),fn(b.name))}catch(e){note('Download nicht möglich: '+(e.message||e.code||e))}}
@@ -221,7 +256,7 @@ function wipe(){modal('<h2>App leeren?</h2><p>Alle Dokumente, Unterschriften, Pr
     o.querySelector('#my').onclick=async()=>{if(o.querySelector('#wc').value.trim()!=='LEEREN'){o.querySelector('#we').textContent='Bitte LEEREN eintippen.';return}c();
       try{const{error}=await busy('Wird geleert …',()=>sb.rpc('wipe_all'));if(error)throw error;$('#rf').value='*';await refresh();$('#exm').textContent='App geleert.'}catch(e){note('Leeren nicht möglich: '+(e.message||e.code||e))}}})}
 /* ---------- Start ---------- */
-const id=new URLSearchParams(location.search).get('d');
+const id=new URLSearchParams(location.search).get('d'),gid=new URLSearchParams(location.search).get('g');
 if(SB_URL.startsWith('HIER')){app.innerHTML='<div class="card"><h2>Noch nicht eingerichtet</h2><p class="msg">Trage in der Datei index.html oben die Werte aus Supabase ein (siehe ANLEITUNG.md).</p></div>'}
-else if(id)signer(id);else admin();
+else if(gid)signerG(gid);else if(id)signer(id);else admin();
 </script></body></html>

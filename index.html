@@ -236,11 +236,13 @@ function drawFiles(){const box=$('#fl');
   box.querySelectorAll('.fty').forEach(el=>el.onchange=()=>{const i=+el.dataset.i;FILES[i].type=el.value;box.querySelectorAll('.fnm')[i].value=namesOf(FILES[i]).join('\n');plan()});
   box.querySelectorAll('.fnm').forEach(el=>el.oninput=plan);plan()}
 const nkey=n=>n.toLowerCase().replace(/[.,]/g,' ').split(/\s+/).filter(Boolean).sort().join(' ');
-function plan(){const rows=[...document.querySelectorAll('.fnm')].map((el,i)=>({F:FILES[i],names:el.value.split('\n').map(x=>x.trim()).filter(Boolean)})),m=new Map();let err='';
+function plan(){const rows=[...document.querySelectorAll('.fnm')].map((el,i)=>({F:FILES[i],names:el.value.split('\n').map(x=>x.trim()).filter(Boolean)})),m=new Map(),cn={};let err='',mx={};
   rows.forEach(({F,names})=>{if(names.length!==F.n)err+='<div class="bad">'+esc(F.name)+': '+F.n+' Seiten, aber '+names.length+' Namen.</div>';
-    names.forEach((nm,pi)=>{const k=nkey(nm);if(!m.has(k))m.set(k,{name:nm,d:{}});const e=m.get(k);if(e.d[F.type]!==undefined)err+='<div class="bad">Doppelt in '+TY[F.type]+': '+esc(nm)+'</div>';else e.d[F.type]={fi:FILES.indexOf(F),pi}})});
+    names.forEach((nm,pi)=>{const k=nkey(nm),c=cn[F.type+'|'+k]=(cn[F.type+'|'+k]||0)+1,kk=k+'#'+c;if(c>1)mx[nm]=Math.max(mx[nm]||0,c);
+      if(!m.has(kk))m.set(kk,{name:nm,o:c,d:{}});m.get(kk).d[F.type]={fi:FILES.indexOf(F),pi}})});
+  const hint=Object.keys(mx).map(n=>'<div class="msg">ℹ '+esc(n)+' kommt '+mx[n]+'× vor. Die Reihenfolge entscheidet über die Zuordnung: das 1. Vorkommen der Auszahlung gehört zum 1. der Verzichtserklärung, das 2. zum 2.</div>').join('');
   PLAN={m,ok:!err&&m.size>0};const th=k=>k?'<span style="color:var(--ok)">✓</span>':'<span class="bad">–</span>';
-  $('#pl').innerHTML=FILES.length?'<div class="card" style="margin:8px 0"><h2>Prüfliste</h2>'+err+'<p class="msg">'+m.size+' Person(en)</p><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th align="left">Name</th><th>Auszahlung</th><th>Verzicht</th></tr>'+[...m.values()].map(e=>'<tr><td>'+esc(e.name)+((FILES.length<2||(e.d.auszahlung&&e.d.verzicht))?'':' <span class="bad">⚠ nur ein Dokument</span>')+'</td><td align="center">'+th(e.d.auszahlung)+'</td><td align="center">'+th(e.d.verzicht)+'</td></tr>').join('')+'</table></div></div>':''}
+  $('#pl').innerHTML=FILES.length?'<div class="card" style="margin:8px 0"><h2>Prüfliste</h2>'+err+hint+'<p class="msg">'+m.size+' Person(en)</p><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:14px"><tr><th align="left">Name</th><th>Auszahlung</th><th>Verzicht</th></tr>'+[...m.values()].map(e=>'<tr><td>'+esc(e.name)+(e.o>1?' ('+e.o+')':'')+((FILES.length<2||(e.d.auszahlung&&e.d.verzicht))?'':' <span class="bad">⚠ nur ein Dokument</span>')+'</td><td align="center">'+th(e.d.auszahlung)+'</td><td align="center">'+th(e.d.verzicht)+'</td></tr>').join('')+'</table></div></div>':''}
 async function create(){const gs=$('#gs'),rd=$('#rd').value.trim();if(!rd){gs.innerHTML='<span class="bad">Bitte eine Bezeichnung für die Abrechnung eintragen.</span>';return}
   if(!FILES.length){gs.textContent='Bitte zuerst ein oder zwei PDFs wählen.';return}plan();if(!PLAN.ok){gs.innerHTML='<span class="bad">Bitte zuerst die Hinweise in der Prüfliste beheben.</span>';return}
   try{const srcs=await Promise.all(FILES.map(f=>PDFLib.PDFDocument.load(f.bytes))),tot=PLAN.m.size;let i=0;
@@ -318,8 +320,8 @@ function abschluss(r){const n=inRr(r).filter(d=>!d.at_u).length;
     const{error}=await busy('Wird abgeschlossen …',()=>q);if(error)throw error;await fetchA();list();kontroll(true,r)}catch(e){note('Abschließen nicht möglich: '+(e.message||e.code||e))}}})}
 async function makeArchive(L,r){const z=new JSZip(),groups=new Map();L.forEach(d=>{const k=d.runde||'';if(!groups.has(k))groups.set(k,[]);groups.get(k).push(d)});
   const q=x=>'"'+String(x).replace(/"/g,'""')+'"',csv=(h,rows)=>'\ufeff'+h+'\n'+rows.map(r2=>r2.map(q).join(';')).join('\n'),tot=L.filter(done).length;let i=0;
-  for(const[k,docs]of groups){const folder=safe(k),f=z.folder(folder);
-    for(const d of docs.filter(done)){const hh=$('#busy h2');if(hh)hh.textContent='PDF '+(++i)+' von '+tot+' …';const b=await buildPdf(d.id);f.file(fn(b.name),b.bytes)}
+  for(const[k,docs]of groups){const folder=safe(k),f=z.folder(folder),used=new Set();
+    for(const d of docs.filter(done)){const hh=$('#busy h2');if(hh)hh.textContent='PDF '+(++i)+' von '+tot+' …';const b=await buildPdf(d.id);let nz=fn(b.name),c2=2;while(used.has(nz))nz=fn(b.name+'_'+(c2++));used.add(nz);f.file(nz,b.bytes)}
     f.file('Kontrollliste_'+folder+'.csv',csv('Name;Abrechnung;Typ;Übungsleiter;Vorstand;Status',docs.map(d=>[d.name,d.runde||'',d.type,d.at_u?fmt(d.at_u):'',d.at_v?fmt(d.at_v):'',stat(d)])));
     const ev=[];for(let a=0;a<docs.length;a+=50){const{data}=await sb.from('audit').select('doc_id,at,ev,ua').in('doc_id',docs.slice(a,a+50).map(d=>d.id));ev.push(...(data||[]))}
     const nm=Object.fromEntries(docs.map(d=>[d.id,d.name]));
